@@ -1,0 +1,93 @@
+@import '@fontsource/cairo/400.css';
+@import '@fontsource/cairo/600.css';
+@import '@fontsource/cairo/700.css';
+@import '@fontsource/cairo/800.css';
+@import '@fontsource/tajawal/400.css';
+@import '@fontsource/tajawal/500.css';
+@import '@fontsource/tajawal/700.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --brand-bg-rgb: 255 255 255;
+  --brand-surface-rgb: 255 247 235;
+  --brand-card-rgb: 255 255 255;
+  --brand-accent-rgb: 242 122 26;
+  --brand-accent-light-rgb: 255 164 59;
+  --brand-accent-dark-rgb: 217 93 10;
+  --brand-text-rgb: 22 58 95;
+  --brand-bg: rgb(var(--brand-bg-rgb));
+  --brand-accent: rgb(var(--brand-accent-rgb));
+  --brand-text: rgb(var(--brand-text-rgb));
+}
+
+html,
+body {
+  background-color: var(--brand-bg);
+  color: var(--brand-text);
+  font-family: 'Cairo', 'Tajawal', 'Segoe UI', Tahoma, sans-serif;
+  overflow-x: clip;
+  scroll-behavior: smooth;
+  -webkit-tap-highlight-color: transparent;
+}
+
+*:focus-visible {
+  outline: 2px solid var(--brand-accent);
+  outline-offset: 2px;
+}
+
+/* Custom warm light scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: #fff7eb;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(242, 122, 26, 0.35);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(242, 122, 26, 0.65);
+}
+
+@layer components {
+  .btn-gold {
+    @apply inline-flex items-center justify-center gap-2 rounded-full bg-gradient-to-l from-brand-gold-dark via-brand-gold to-brand-gold-light px-6 py-3 text-sm font-bold text-white shadow-gold transition-all duration-150 hover:brightness-105 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-outline-gold {
+    @apply inline-flex items-center justify-center gap-2 rounded-full border-2 border-brand-gold/70 bg-white px-6 py-2.5 text-sm font-bold text-brand-gold-dark transition-all duration-150 hover:border-brand-gold hover:bg-brand-surface active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-ghost {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl border border-orange-200/80 bg-brand-surface/70 px-4 py-2.5 text-sm font-semibold text-brand-ivory transition-colors hover:bg-orange-100/70 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .card-luxury {
+    @apply rounded-3xl border border-orange-100 bg-white shadow-card;
+  }
+  .input-luxury {
+    @apply w-full rounded-xl border border-orange-200/90 bg-white px-4 py-3 text-sm text-brand-ivory placeholder:text-brand-muted/65 focus:border-brand-gold focus:ring-2 focus:ring-brand-gold/20 focus:outline-none;
+  }
+}
+
+@media print {
+  html,
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-only {
+    display: block !important;
+  }
+  .card-luxury {
+    border: 1px solid #d1d5db !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    box-shadow: none !important;
+  }
+}
