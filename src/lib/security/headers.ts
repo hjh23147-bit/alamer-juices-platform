@@ -8,9 +8,8 @@ export function buildCspHeader(nonce: string): string {
     ? `'self' 'nonce-${nonce}' 'unsafe-eval'`
     : `'self' 'nonce-${nonce}' 'strict-dynamic'`;
 
-  const supabaseOrigin = process.env.NEXT_PUBLIC_SUPABASE_URL
-    ? new URL(process.env.NEXT_PUBLIC_SUPABASE_URL).origin
-    : '';
+  const rawSupabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
+  const supabaseOrigin = rawSupabaseUrl ? new URL(rawSupabaseUrl).origin : '';
 
   const imgSrc = [`'self'`, 'data:', 'blob:', 'https://*.vercel.app', supabaseOrigin]
     .filter(Boolean)

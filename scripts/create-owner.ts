@@ -29,8 +29,11 @@ async function loadEnvFiles() {
 
 async function createOwner() {
   await loadEnvFiles();
-  const connectionString = process.env.DATABASE_URL;
-  if (!connectionString) {
+  const rawUrl =
+    process.env.DATABASE_URL ||
+    process.env.POSTGRES_URL_NON_POOLING ||
+    process.env.POSTGRES_URL;
+  if (!rawUrl) {
     console.error('ERROR: DATABASE_URL is not set.');
     process.exit(1);
   }
@@ -78,13 +81,27 @@ async function createOwner() {
 
   const passwordHash = await hashPassword(password);
   const isLocal =
-    connectionString.includes('127.0.0.1') ||
-    connectionString.includes('localhost') ||
-    connectionString.includes('sslmode=disable');
+    rawUrl.includes('127.0.0.1') ||
+    rawUrl.includes('localhost') ||
+    rawUrl.includes('sslmode=disable');
+
+  let connectionString = rawUrl;
+  if (!isLocal) {
+    try {
+      const parsed = new URL(rawUrl);
+      parsed.searchParams.delete('sslmode');
+      parsed.searchParams.delete('supa');
+      connectionString = parsed.toString();
+    } catch {
+      // keep rawUrl
+    }
+  }
+
+  const isSupabase = rawUrl.includes('.supabase.com') || rawUrl.includes('.supabase.co');
 
   const pool = new Pool({
     connectionString,
-    ssl: isLocal ? false : { rejectUnauthorized: true },
+    ssl: isLocal ? false : { rejectUnauthorized: !isSupabase },
   });
 
   try {

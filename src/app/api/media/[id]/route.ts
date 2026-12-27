@@ -34,10 +34,17 @@ export async function GET(
 
     const key = variant === 'thumb' && asset.thumb_storage_key ? asset.thumb_storage_key : asset.storage_key;
 
-    if (asset.storage_provider === 'supabase' && process.env.NEXT_PUBLIC_SUPABASE_URL) {
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
+    if (asset.storage_provider === 'supabase' && supabaseUrl) {
       const bucket = process.env.SUPABASE_STORAGE_BUCKET || 'media';
-      const upstreamUrl = `${process.env.NEXT_PUBLIC_SUPABASE_URL.replace(/\/$/, '')}/storage/v1/object/public/${bucket}/${encodeURIComponent(key)}`;
-      const upstream = await fetch(upstreamUrl);
+      const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+      const upstreamUrl = serviceKey
+        ? `${supabaseUrl.replace(/\/$/, '')}/storage/v1/object/${bucket}/${encodeURIComponent(key)}`
+        : `${supabaseUrl.replace(/\/$/, '')}/storage/v1/object/public/${bucket}/${encodeURIComponent(key)}`;
+      const upstream = await fetch(
+        upstreamUrl,
+        serviceKey ? { headers: { Authorization: `Bearer ${serviceKey}` } } : undefined
+      );
       if (!upstream.ok) {
         return new NextResponse('Not Found', { status: 404 });
       }

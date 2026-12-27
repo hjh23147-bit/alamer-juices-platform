@@ -10,6 +10,7 @@ function isSecureCookieMode(): boolean {
   const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? '';
   if (appUrl.startsWith('https://')) return true;
   if (process.env.FORCE_SECURE_COOKIES === 'true') return true;
+  if (process.env.VERCEL === '1') return true;
   return false;
 }
 
