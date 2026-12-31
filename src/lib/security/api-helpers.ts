@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { ZodError } from 'zod';
+import { isDatabaseUnavailableError } from '@/lib/db/pool';
 import { jsonNoStore } from './headers';
 
 export function handleApiError(err: unknown, fallbackMessage = 'حدث خطأ غير متوقع.'): NextResponse {
@@ -11,6 +12,17 @@ export function handleApiError(err: unknown, fallbackMessage = 'حدث خطأ غ
         issues: err.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
       },
       { status: 400 }
+    );
+  }
+
+  if (isDatabaseUnavailableError(err)) {
+    return jsonNoStore(
+      {
+        error:
+          'قاعدة البيانات السحابية غير متصلة حالياً. يرجى التحقق من إعدادات قاعدة البيانات في Vercel ثم المحاولة مجدداً.',
+        code: 'DB_UNAVAILABLE',
+      },
+      { status: 503 }
     );
   }
 

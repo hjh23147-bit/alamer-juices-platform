@@ -8,9 +8,13 @@ export function middleware(request: NextRequest) {
     return new NextResponse('Method Not Allowed', { status: 405 });
   }
 
-  const nonce = Buffer.from(crypto.randomUUID()).toString('base64');
+  const nonce = btoa(crypto.randomUUID());
+  const cspHeader = buildCspHeader(nonce);
   const requestHeaders = new Headers(request.headers);
   requestHeaders.set('x-nonce', nonce);
+  // Next.js App Router extracts the per-request script nonce from the incoming
+  // Content-Security-Policy request header so inline hydration scripts receive nonce="...".
+  requestHeaders.set('Content-Security-Policy', cspHeader);
 
   const response = NextResponse.next({
     request: {
@@ -20,7 +24,7 @@ export function middleware(request: NextRequest) {
 
   const pathname = request.nextUrl.pathname;
 
-  response.headers.set('Content-Security-Policy', buildCspHeader(nonce));
+  response.headers.set('Content-Security-Policy', cspHeader);
   response.headers.set('X-Content-Type-Options', 'nosniff');
   response.headers.set('X-Frame-Options', 'DENY');
   response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');

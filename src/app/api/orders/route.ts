@@ -1,4 +1,5 @@
 import { NextRequest } from 'next/server';
+import { isDatabaseUnavailableError } from '@/lib/db/pool';
 import { jsonNoStore } from '@/lib/security/headers';
 import { handleApiError } from '@/lib/security/api-helpers';
 import { checkRateLimit, getClientIp } from '@/lib/security/rate-limit';
@@ -28,6 +29,16 @@ export async function POST(request: NextRequest) {
       { status: result.deduplicated ? 200 : 201 }
     );
   } catch (err) {
+    if (isDatabaseUnavailableError(err)) {
+      return jsonNoStore(
+        {
+          error:
+            'قاعدة البيانات غير متصلة حالياً. يمكنك إرسال الطلب مباشرة عبر واتساب باستخدام الأزرار أدناه.',
+          code: 'DB_UNAVAILABLE',
+        },
+        { status: 503 }
+      );
+    }
     return handleApiError(err, 'تعذر إنشاء الطلب حالياً. يرجى المحاولة مرة أخرى.');
   }
 }

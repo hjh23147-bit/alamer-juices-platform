@@ -1,5 +1,6 @@
 import crypto from 'crypto';
-import { query, withTransaction } from '@/lib/db/pool';
+import { isDatabaseUnavailableError, query, withTransaction } from '@/lib/db/pool';
+import { getFallbackProducts } from '@/lib/catalog/fallback';
 import {
   calculateOrderPricing,
   type PricedLineInput,
@@ -72,36 +73,61 @@ export async function validateCartOnServer(params: {
     new Set(params.items.flatMap((i) => i.addons.map((a) => a.addon_id)))
   );
 
-  const [productsRes, variantsRes, addonsRes, productAddonsRes] = await Promise.all([
-    query(
-      `SELECT p.*, c.is_published AS cat_published, c.is_archived AS cat_archived
-       FROM products p
-       JOIN categories c ON c.id = p.category_id
-       WHERE p.id = ANY($1::uuid[])`,
-      [productIds]
-    ),
-    variantIds.length > 0
-      ? query(`SELECT * FROM product_variants WHERE id = ANY($1::uuid[])`, [variantIds])
-      : Promise.resolve({ rows: [] as Record<string, unknown>[] }),
-    addonIds.length > 0
-      ? query(`SELECT * FROM addons WHERE id = ANY($1::uuid[])`, [addonIds])
-      : Promise.resolve({ rows: [] as Record<string, unknown>[] }),
-    productIds.length > 0
-      ? query(
-          `SELECT product_id, addon_id, max_select FROM product_addons WHERE product_id = ANY($1::uuid[])`,
-          [productIds]
-        )
-      : Promise.resolve({ rows: [] as Record<string, unknown>[] }),
-  ]);
+  let productsRes: { rows: Record<string, unknown>[] };
+  let variantsRes: { rows: Record<string, unknown>[] };
+  let addonsRes: { rows: Record<string, unknown>[] };
+  let productAddonsRes: { rows: Record<string, unknown>[] };
+  let allProductVariantsRes: { rows: Array<{ product_id: string; count: string }> };
 
-  // Also check which products have variants defined
-  const allProductVariantsRes = await query<{ product_id: string; count: string }>(
-    `SELECT product_id, COUNT(*)::text AS count
-     FROM product_variants
-     WHERE product_id = ANY($1::uuid[]) AND is_available = TRUE
-     GROUP BY product_id`,
-    [productIds]
-  );
+  try {
+    [productsRes, variantsRes, addonsRes, productAddonsRes] = await Promise.all([
+      query(
+        `SELECT p.*, c.is_published AS cat_published, c.is_archived AS cat_archived
+         FROM products p
+         JOIN categories c ON c.id = p.category_id
+         WHERE p.id = ANY($1::uuid[])`,
+        [productIds]
+      ),
+      variantIds.length > 0
+        ? query(`SELECT * FROM product_variants WHERE id = ANY($1::uuid[])`, [variantIds])
+        : Promise.resolve({ rows: [] as Record<string, unknown>[] }),
+      addonIds.length > 0
+        ? query(`SELECT * FROM addons WHERE id = ANY($1::uuid[])`, [addonIds])
+        : Promise.resolve({ rows: [] as Record<string, unknown>[] }),
+      productIds.length > 0
+        ? query(
+            `SELECT product_id, addon_id, max_select FROM product_addons WHERE product_id = ANY($1::uuid[])`,
+            [productIds]
+          )
+        : Promise.resolve({ rows: [] as Record<string, unknown>[] }),
+    ]);
+
+    // Also check which products have variants defined
+    allProductVariantsRes = await query<{ product_id: string; count: string }>(
+      `SELECT product_id, COUNT(*)::text AS count
+       FROM product_variants
+       WHERE product_id = ANY($1::uuid[]) AND is_available = TRUE
+       GROUP BY product_id`,
+      [productIds]
+    );
+  } catch (err) {
+    if (!isDatabaseUnavailableError(err)) throw err;
+    const fallbackMap = new Map(getFallbackProducts().map((p) => [p.id, p]));
+    productsRes = {
+      rows: productIds
+        .map((id) => fallbackMap.get(id))
+        .filter((p): p is NonNullable<typeof p> => Boolean(p))
+        .map((p) => ({
+          ...p,
+          cat_published: true,
+          cat_archived: false,
+        })),
+    };
+    variantsRes = { rows: [] };
+    addonsRes = { rows: [] };
+    productAddonsRes = { rows: [] };
+    allProductVariantsRes = { rows: [] };
+  }
   const productHasVariants = new Map<string, boolean>();
   for (const r of allProductVariantsRes.rows) {
     productHasVariants.set(r.product_id, Number(r.count) > 0);

@@ -3,10 +3,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { AlertTriangle, CheckCircle2, Lock, Store, Truck } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Lock, MessageCircle, Store, Truck } from 'lucide-react';
 import { useCart } from '@/components/shared/CartProvider';
 import { ApiClientError, apiFetch } from '@/lib/client/api';
 import { formatCurrency } from '@/lib/utils/arabic';
+import { buildWhatsAppClickToChatUrl, buildWhatsAppOrderMessage } from '@/lib/whatsapp/formatter';
 import { type DeliveryZone } from '@/services/delivery.service';
 import { type CartValidationResult, type OrderDetailRecord } from '@/services/orders.service';
 import { type StoreSettingsBundle, type WhatsAppContact } from '@/services/settings.service';
@@ -35,6 +36,7 @@ export default function CheckoutPage() {
   const [customerNotes, setCustomerNotes] = useState('');
   const [paymentMethodId, setPaymentMethodId] = useState('');
   const [acceptPriceUpdates, setAcceptPriceUpdates] = useState(false);
+  const [fallbackWhatsAppReady, setFallbackWhatsAppReady] = useState(false);
 
   // Stable idempotency key per checkout session prevents duplicate orders on double-click / retries
   const idempotencyKeyRef = useRef<string>(
@@ -202,6 +204,9 @@ export default function CheckoutPage() {
         const val = err.details as CartValidationResult;
         setValidation(val);
         setError(err.message);
+      } else if (err instanceof ApiClientError && err.code === 'DB_UNAVAILABLE') {
+        setFallbackWhatsAppReady(true);
+        setError(err.message);
       } else if (err instanceof Error) {
         setError(err.message);
       } else {
@@ -243,9 +248,69 @@ export default function CheckoutPage() {
         <div
           role="alert"
           data-testid="checkout-error"
-          className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm font-bold text-rose-800"
+          className="space-y-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm font-bold text-rose-800"
         >
-          {error}
+          <div>{error}</div>
+          {fallbackWhatsAppReady && bootstrap && bootstrap.whatsappContacts.length > 0 && (
+            <div className="flex flex-wrap gap-2 pt-1">
+              {bootstrap.whatsappContacts.map((wa, idx) => {
+                const chosenPm =
+                  activePaymentMethods.find((m) => m.id === paymentMethodId)?.label ??
+                  'الدفع نقداً عند الاستلام';
+                const msg = buildWhatsAppOrderMessage({
+                  storeName: `متجر ${bootstrap.settings.store_identity.name_ar}`,
+                  publicOrderNumber: `WA-${Date.now().toString().slice(-6)}`,
+                  customerName: customerName.trim(),
+                  customerPhone: customerPhone.trim(),
+                  fulfillmentMethod,
+                  deliveryZoneName: selectedZone?.name ?? null,
+                  address: fulfillmentMethod === 'delivery' ? address.trim() : null,
+                  paymentMethodLabel: chosenPm,
+                  items: items.map((i) => ({
+                    itemCode: i.itemCode,
+                    productName: i.productNameAr,
+                    variantName: i.variantName,
+                    pricingMode: i.pricingMode ?? 'fixed',
+                    weightGrams: i.weightGrams ?? null,
+                    addons: i.addons.map((a) => ({
+                      name: a.nameAr,
+                      price: a.price,
+                      quantity: a.quantity,
+                    })),
+                    quantity: i.quantity,
+                    unitPrice: i.unitPrice,
+                    lineTotal:
+                      i.pricingMode === 'by_gram' || i.pricingMode === 'cashier_priced'
+                        ? 0
+                        : (i.unitPrice +
+                            i.addons.reduce((s, a) => s + a.price * a.quantity, 0)) *
+                          i.quantity,
+                    notes: i.notes || null,
+                  })),
+                  subtotal: validation?.pricing?.subtotal ?? 0,
+                  deliveryFee: validation?.pricing?.deliveryFee ?? 0,
+                  discountTotal: validation?.pricing?.discountTotal ?? 0,
+                  grandTotal: validation?.pricing?.grandTotal ?? 0,
+                  currencyCode: currency.code,
+                  currencyDecimals: currency.decimals,
+                  customerNotes: customerNotes.trim() || null,
+                });
+                const url = buildWhatsAppClickToChatUrl(wa.phone_e164, msg);
+                return (
+                  <a
+                    key={wa.id}
+                    href={url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-2 rounded-full bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white shadow-sm hover:bg-emerald-700"
+                  >
+                    <MessageCircle className="h-4 w-4" />
+                    <span>إرسال الطلب عبر واتساب ({idx + 1}) — {wa.label}</span>
+                  </a>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 

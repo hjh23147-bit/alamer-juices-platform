@@ -1,4 +1,5 @@
-import { query, withTransaction } from '@/lib/db/pool';
+import { isDatabaseUnavailableError, query, withTransaction } from '@/lib/db/pool';
+import { getFallbackCategories, getFallbackProducts } from '@/lib/catalog/fallback';
 import { type ActiveOfferRule, type DiscountType } from '@/lib/pricing/engine';
 import { normalizeArabicSearch, slugify } from '@/lib/utils/arabic';
 import { recordAuditLog } from './audit.service';
@@ -104,55 +105,69 @@ export interface OfferRecord {
 // ---------- Categories ----------
 
 export async function listCategories(options: { publicOnly?: boolean } = {}): Promise<CategoryRecord[]> {
-  const where = options.publicOnly ? `WHERE c.is_published = TRUE AND c.is_archived = FALSE` : '';
-  const res = await query(
-    `SELECT
-       c.*,
-       COUNT(p.id)::int AS product_count,
-       COUNT(p.id) FILTER (WHERE p.publication_status = 'published')::int AS published_product_count
-     FROM categories c
-     LEFT JOIN products p ON p.category_id = c.id
-     ${where}
-     GROUP BY c.id
-     ORDER BY c.sort_order ASC, c.created_at ASC`
-  );
-  return res.rows.map((r) => ({
-    id: String(r.id),
-    name_ar: String(r.name_ar),
-    name_en: r.name_en ? String(r.name_en) : null,
-    slug: String(r.slug),
-    description: r.description ? String(r.description) : null,
-    image_url: r.image_url ? String(r.image_url) : null,
-    sort_order: Number(r.sort_order),
-    is_published: Boolean(r.is_published),
-    is_archived: Boolean(r.is_archived),
-    product_count: Number(r.product_count ?? 0),
-    published_product_count: Number(r.published_product_count ?? 0),
-    created_at: String(r.created_at),
-    updated_at: String(r.updated_at),
-  }));
+  try {
+    const where = options.publicOnly ? `WHERE c.is_published = TRUE AND c.is_archived = FALSE` : '';
+    const res = await query(
+      `SELECT
+         c.*,
+         COUNT(p.id)::int AS product_count,
+         COUNT(p.id) FILTER (WHERE p.publication_status = 'published')::int AS published_product_count
+       FROM categories c
+       LEFT JOIN products p ON p.category_id = c.id
+       ${where}
+       GROUP BY c.id
+       ORDER BY c.sort_order ASC, c.created_at ASC`
+    );
+    return res.rows.map((r) => ({
+      id: String(r.id),
+      name_ar: String(r.name_ar),
+      name_en: r.name_en ? String(r.name_en) : null,
+      slug: String(r.slug),
+      description: r.description ? String(r.description) : null,
+      image_url: r.image_url ? String(r.image_url) : null,
+      sort_order: Number(r.sort_order),
+      is_published: Boolean(r.is_published),
+      is_archived: Boolean(r.is_archived),
+      product_count: Number(r.product_count ?? 0),
+      published_product_count: Number(r.published_product_count ?? 0),
+      created_at: String(r.created_at),
+      updated_at: String(r.updated_at),
+    }));
+  } catch (err) {
+    if (options.publicOnly && isDatabaseUnavailableError(err)) {
+      return getFallbackCategories();
+    }
+    throw err;
+  }
 }
 
 export async function getCategoryBySlug(slug: string, publicOnly = true): Promise<CategoryRecord | null> {
-  const where = publicOnly
-    ? `WHERE slug = $1 AND is_published = TRUE AND is_archived = FALSE`
-    : `WHERE slug = $1`;
-  const res = await query(`SELECT * FROM categories ${where}`, [slug]);
-  const r = res.rows[0];
-  if (!r) return null;
-  return {
-    id: String(r.id),
-    name_ar: String(r.name_ar),
-    name_en: r.name_en ? String(r.name_en) : null,
-    slug: String(r.slug),
-    description: r.description ? String(r.description) : null,
-    image_url: r.image_url ? String(r.image_url) : null,
-    sort_order: Number(r.sort_order),
-    is_published: Boolean(r.is_published),
-    is_archived: Boolean(r.is_archived),
-    created_at: String(r.created_at),
-    updated_at: String(r.updated_at),
-  };
+  try {
+    const where = publicOnly
+      ? `WHERE slug = $1 AND is_published = TRUE AND is_archived = FALSE`
+      : `WHERE slug = $1`;
+    const res = await query(`SELECT * FROM categories ${where}`, [slug]);
+    const r = res.rows[0];
+    if (!r) return null;
+    return {
+      id: String(r.id),
+      name_ar: String(r.name_ar),
+      name_en: r.name_en ? String(r.name_en) : null,
+      slug: String(r.slug),
+      description: r.description ? String(r.description) : null,
+      image_url: r.image_url ? String(r.image_url) : null,
+      sort_order: Number(r.sort_order),
+      is_published: Boolean(r.is_published),
+      is_archived: Boolean(r.is_archived),
+      created_at: String(r.created_at),
+      updated_at: String(r.updated_at),
+    };
+  } catch (err) {
+    if (publicOnly && isDatabaseUnavailableError(err)) {
+      return getFallbackCategories().find((c) => c.slug === slug) ?? null;
+    }
+    throw err;
+  }
 }
 
 export async function createCategory(
@@ -403,41 +418,48 @@ export async function deleteAddon(id: string, actor: { id: string; email: string
 // ---------- Offers ----------
 
 export async function listOffers(activeRunningOnly = false): Promise<OfferRecord[]> {
-  const where = activeRunningOnly
-    ? `WHERE o.is_active = TRUE AND NOW() >= o.starts_at AND NOW() <= o.ends_at`
-    : '';
-  const res = await query(
-    `SELECT
-       o.*,
-       (o.is_active = TRUE AND NOW() >= o.starts_at AND NOW() <= o.ends_at) AS is_currently_running,
-       COALESCE(
-         (SELECT array_agg(op.product_id) FROM offer_products op WHERE op.offer_id = o.id),
-         ARRAY[]::uuid[]
-       ) AS product_ids,
-       COALESCE(
-         (SELECT array_agg(oc.category_id) FROM offer_categories oc WHERE oc.offer_id = o.id),
-         ARRAY[]::uuid[]
-       ) AS category_ids
-     FROM offers o
-     ${where}
-     ORDER BY o.starts_at DESC`
-  );
-  return res.rows.map((r) => ({
-    id: String(r.id),
-    title: String(r.title),
-    description: r.description ? String(r.description) : null,
-    image_url: r.image_url ? String(r.image_url) : null,
-    discount_type: r.discount_type as DiscountType,
-    discount_value: Number(r.discount_value),
-    starts_at: new Date(r.starts_at as string).toISOString(),
-    ends_at: new Date(r.ends_at as string).toISOString(),
-    is_active: Boolean(r.is_active),
-    product_ids: Array.isArray(r.product_ids) ? (r.product_ids as string[]) : [],
-    category_ids: Array.isArray(r.category_ids) ? (r.category_ids as string[]) : [],
-    is_currently_running: Boolean(r.is_currently_running),
-    created_at: String(r.created_at),
-    updated_at: String(r.updated_at),
-  }));
+  try {
+    const where = activeRunningOnly
+      ? `WHERE o.is_active = TRUE AND NOW() >= o.starts_at AND NOW() <= o.ends_at`
+      : '';
+    const res = await query(
+      `SELECT
+         o.*,
+         (o.is_active = TRUE AND NOW() >= o.starts_at AND NOW() <= o.ends_at) AS is_currently_running,
+         COALESCE(
+           (SELECT array_agg(op.product_id) FROM offer_products op WHERE op.offer_id = o.id),
+           ARRAY[]::uuid[]
+         ) AS product_ids,
+         COALESCE(
+           (SELECT array_agg(oc.category_id) FROM offer_categories oc WHERE oc.offer_id = o.id),
+           ARRAY[]::uuid[]
+         ) AS category_ids
+       FROM offers o
+       ${where}
+       ORDER BY o.starts_at DESC`
+    );
+    return res.rows.map((r) => ({
+      id: String(r.id),
+      title: String(r.title),
+      description: r.description ? String(r.description) : null,
+      image_url: r.image_url ? String(r.image_url) : null,
+      discount_type: r.discount_type as DiscountType,
+      discount_value: Number(r.discount_value),
+      starts_at: new Date(r.starts_at as string).toISOString(),
+      ends_at: new Date(r.ends_at as string).toISOString(),
+      is_active: Boolean(r.is_active),
+      product_ids: Array.isArray(r.product_ids) ? (r.product_ids as string[]) : [],
+      category_ids: Array.isArray(r.category_ids) ? (r.category_ids as string[]) : [],
+      is_currently_running: Boolean(r.is_currently_running),
+      created_at: String(r.created_at),
+      updated_at: String(r.updated_at),
+    }));
+  } catch (err) {
+    if (activeRunningOnly && isDatabaseUnavailableError(err)) {
+      return [];
+    }
+    throw err;
+  }
 }
 
 export async function getActiveOfferRules(): Promise<ActiveOfferRule[]> {
@@ -728,23 +750,35 @@ export async function listPublicProducts(filters: {
     where.push(`p.is_featured = TRUE`);
   }
 
-  const res = await query(
-    `SELECT
-       p.*,
-       c.name_ar AS category_name_ar,
-       c.slug AS category_slug,
-       COALESCE(
-         (SELECT SUM(oi.quantity)::int FROM order_items oi WHERE oi.product_id = p.id),
-         0
-       ) AS order_count
-     FROM products p
-     JOIN categories c ON c.id = p.category_id
-     WHERE ${where.join(' AND ')}
-     ORDER BY p.sort_order ASC, p.created_at DESC`,
-    values
-  );
+  let hydrated: ProductRecord[];
+  try {
+    const res = await query(
+      `SELECT
+         p.*,
+         c.name_ar AS category_name_ar,
+         c.slug AS category_slug,
+         COALESCE(
+           (SELECT SUM(oi.quantity)::int FROM order_items oi WHERE oi.product_id = p.id),
+           0
+         ) AS order_count
+       FROM products p
+       JOIN categories c ON c.id = p.category_id
+       WHERE ${where.join(' AND ')}
+       ORDER BY p.sort_order ASC, p.created_at DESC`,
+      values
+    );
 
-  let hydrated = await hydrateProducts(res.rows);
+    hydrated = await hydrateProducts(res.rows);
+  } catch (err) {
+    if (!isDatabaseUnavailableError(err)) throw err;
+    hydrated = getFallbackProducts().filter((p) => {
+      if (filters.categorySlug && p.category_slug !== filters.categorySlug) return false;
+      if (filters.categoryId && p.category_id !== filters.categoryId) return false;
+      if (filters.availableOnly && p.availability_status !== 'available') return false;
+      if (filters.featuredOnly && !p.is_featured) return false;
+      return true;
+    });
+  }
 
   // Effective display price helper (minimum available variant price or base_price)
   const effectivePrice = (prod: ProductRecord): number => {
@@ -799,19 +833,26 @@ export async function listPublicProducts(filters: {
 }
 
 export async function getPublicProductBySlug(slug: string): Promise<ProductRecord | null> {
-  const res = await query(
-    `SELECT p.*, c.name_ar AS category_name_ar, c.slug AS category_slug
-     FROM products p
-     JOIN categories c ON c.id = p.category_id
-     WHERE p.slug = $1
-       AND p.publication_status = 'published'
-       AND c.is_published = TRUE
-       AND c.is_archived = FALSE`,
-    [slug]
-  );
-  if (res.rows.length === 0) return null;
-  const list = await hydrateProducts(res.rows);
-  return list[0] ?? null;
+  try {
+    const res = await query(
+      `SELECT p.*, c.name_ar AS category_name_ar, c.slug AS category_slug
+       FROM products p
+       JOIN categories c ON c.id = p.category_id
+       WHERE p.slug = $1
+         AND p.publication_status = 'published'
+         AND c.is_published = TRUE
+         AND c.is_archived = FALSE`,
+      [slug]
+    );
+    if (res.rows.length === 0) return null;
+    const list = await hydrateProducts(res.rows);
+    return list[0] ?? null;
+  } catch (err) {
+    if (isDatabaseUnavailableError(err)) {
+      return getFallbackProducts().find((p) => p.slug === slug) ?? null;
+    }
+    throw err;
+  }
 }
 
 export async function listAdminProducts(filters: {

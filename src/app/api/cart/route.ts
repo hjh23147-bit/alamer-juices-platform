@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { cookies } from 'next/headers';
 import { NextRequest } from 'next/server';
 import { z } from 'zod';
-import { query, withTransaction } from '@/lib/db/pool';
+import { isDatabaseUnavailableError, query, withTransaction } from '@/lib/db/pool';
 import { jsonNoStore } from '@/lib/security/headers';
 import { handleApiError } from '@/lib/security/api-helpers';
 
@@ -96,6 +96,9 @@ export async function GET() {
       })),
     });
   } catch (err) {
+    if (isDatabaseUnavailableError(err)) {
+      return jsonNoStore({ items: [] });
+    }
     return handleApiError(err, 'تعذر استرجاع السلة.');
   }
 }
@@ -135,6 +138,9 @@ export async function POST(request: NextRequest) {
 
     return jsonNoStore({ ok: true });
   } catch (err) {
+    if (isDatabaseUnavailableError(err)) {
+      return jsonNoStore({ ok: true, localOnly: true });
+    }
     return handleApiError(err, 'تعذر مزامنة السلة.');
   }
 }

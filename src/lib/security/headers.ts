@@ -2,14 +2,22 @@ import { NextResponse } from 'next/server';
 
 export function buildCspHeader(nonce: string): string {
   const isDev = process.env.NODE_ENV !== 'production';
-  // Note: Next.js App Router hydrates RSC payloads via inline scripts bearing the request nonce.
-  // In production we strictly omit 'unsafe-eval' and 'unsafe-inline' for script-src.
+  // Note: Omit 'strict-dynamic' so Next.js same-origin static chunks (/_next/static/...)
+  // always execute cleanly on all routes and error boundaries while keeping strict
+  // 'self' + per-request nonce without 'unsafe-inline' or 'unsafe-eval' in production.
   const scriptSrc = isDev
     ? `'self' 'nonce-${nonce}' 'unsafe-eval'`
-    : `'self' 'nonce-${nonce}' 'strict-dynamic'`;
+    : `'self' 'nonce-${nonce}'`;
 
-  const rawSupabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
-  const supabaseOrigin = rawSupabaseUrl ? new URL(rawSupabaseUrl).origin : '';
+  const rawSupabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL || '').trim();
+  let supabaseOrigin = '';
+  if (rawSupabaseUrl) {
+    try {
+      supabaseOrigin = new URL(rawSupabaseUrl).origin;
+    } catch {
+      supabaseOrigin = '';
+    }
+  }
 
   const imgSrc = [`'self'`, 'data:', 'blob:', 'https://*.vercel.app', supabaseOrigin]
     .filter(Boolean)

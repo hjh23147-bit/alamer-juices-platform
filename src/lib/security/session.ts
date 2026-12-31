@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import { cookies } from 'next/headers';
-import { query } from '@/lib/db/pool';
+import { isDatabaseUnavailableError, query } from '@/lib/db/pool';
 import { type AdminRole, hasPermission, type Permission } from './rbac';
 
 const ABSOLUTE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
@@ -125,61 +125,68 @@ export async function getCurrentAdminSession(): Promise<AdminSessionUser | null>
   }
 
   const tokenHash = hashToken(rawToken);
-  const res = await query<{
-    session_id: string;
-    csrf_token: string;
-    expires_at: Date;
-    last_activity_at: Date;
-    user_id: string;
-    full_name: string;
-    email: string;
-    role: AdminRole;
-    is_active: boolean;
-  }>(
-    `SELECT
-       s.id AS session_id,
-       s.csrf_token,
-       s.expires_at,
-       s.last_activity_at,
-       u.id AS user_id,
-       u.full_name,
-       u.email,
-       u.role,
-       u.is_active
-     FROM admin_sessions s
-     JOIN admin_users u ON u.id = s.user_id
-     WHERE s.token_hash = $1`,
-    [tokenHash]
-  );
+  try {
+    const res = await query<{
+      session_id: string;
+      csrf_token: string;
+      expires_at: Date;
+      last_activity_at: Date;
+      user_id: string;
+      full_name: string;
+      email: string;
+      role: AdminRole;
+      is_active: boolean;
+    }>(
+      `SELECT
+         s.id AS session_id,
+         s.csrf_token,
+         s.expires_at,
+         s.last_activity_at,
+         u.id AS user_id,
+         u.full_name,
+         u.email,
+         u.role,
+         u.is_active
+       FROM admin_sessions s
+       JOIN admin_users u ON u.id = s.user_id
+       WHERE s.token_hash = $1`,
+      [tokenHash]
+    );
 
-  const row = res.rows[0];
-  if (!row) {
-    return null;
+    const row = res.rows[0];
+    if (!row) {
+      return null;
+    }
+
+    const now = Date.now();
+    const expired = new Date(row.expires_at).getTime() <= now;
+    const idleExpired = now - new Date(row.last_activity_at).getTime() > IDLE_TTL_MS;
+
+    if (!row.is_active || expired || idleExpired) {
+      await query(`DELETE FROM admin_sessions WHERE id = $1`, [row.session_id]);
+      return null;
+    }
+
+    // Refresh last_activity_at every 5 minutes to avoid DB write on every GET
+    if (now - new Date(row.last_activity_at).getTime() > 5 * 60 * 1000) {
+      await query(`UPDATE admin_sessions SET last_activity_at = NOW() WHERE id = $1`, [row.session_id]);
+    }
+
+    return {
+      id: row.user_id,
+      fullName: row.full_name,
+      email: row.email,
+      role: row.role,
+      isActive: row.is_active,
+      sessionId: row.session_id,
+      csrfToken: row.csrf_token,
+    };
+  } catch (err) {
+    if (isDatabaseUnavailableError(err)) {
+      return null;
+    }
+    throw err;
   }
-
-  const now = Date.now();
-  const expired = new Date(row.expires_at).getTime() <= now;
-  const idleExpired = now - new Date(row.last_activity_at).getTime() > IDLE_TTL_MS;
-
-  if (!row.is_active || expired || idleExpired) {
-    await query(`DELETE FROM admin_sessions WHERE id = $1`, [row.session_id]);
-    return null;
-  }
-
-  // Refresh last_activity_at every 5 minutes to avoid DB write on every GET
-  if (now - new Date(row.last_activity_at).getTime() > 5 * 60 * 1000) {
-    await query(`UPDATE admin_sessions SET last_activity_at = NOW() WHERE id = $1`, [row.session_id]);
-  }
-
-  return {
-    id: row.user_id,
-    fullName: row.full_name,
-    email: row.email,
-    role: row.role,
-    isActive: row.is_active,
-    sessionId: row.session_id,
-    csrfToken: row.csrf_token,
-  };
 }
 
 export function verifyCsrfTokenFromRequest(request: Request, expectedToken: string): boolean {

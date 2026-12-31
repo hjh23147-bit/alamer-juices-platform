@@ -4,12 +4,50 @@ declare global {
   var __alamerPgPool: Pool | undefined;
 }
 
-function getConnectionString(): string {
-  const url =
+function getRawConnectionString(): string | undefined {
+  return (
     process.env.DATABASE_URL ||
     process.env.POSTGRES_URL ||
     process.env.POSTGRES_PRISMA_URL ||
-    process.env.POSTGRES_URL_NON_POOLING;
+    process.env.POSTGRES_URL_NON_POOLING ||
+    undefined
+  );
+}
+
+export function hasDatabaseConfig(): boolean {
+  return Boolean(getRawConnectionString());
+}
+
+export function isDatabaseUnavailableError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { code?: string; message?: string; errno?: string };
+  const code = String(e.code ?? e.errno ?? '');
+  const msg = String(e.message ?? '');
+  if (
+    code === 'ECONNREFUSED' ||
+    code === 'ENOTFOUND' ||
+    code === 'ETIMEDOUT' ||
+    code === 'ECONNRESET' ||
+    code === 'EACCES' ||
+    code === 'XX000' ||
+    code === '42P01' || // undefined_table (fresh unmigrated DB)
+    code === '28P01' || // invalid_password
+    code === '3D000' // invalid_catalog_name
+  ) {
+    return true;
+  }
+  return (
+    msg.includes('DATABASE_URL') ||
+    msg.includes('tenant/user') ||
+    msg.includes('timeout expired') ||
+    msg.includes('ECONNREFUSED') ||
+    msg.includes('ENOTFOUND') ||
+    msg.includes('does not exist')
+  );
+}
+
+function getConnectionString(): string {
+  const url = getRawConnectionString();
   if (!url) {
     throw new Error(
       'DATABASE_URL (or POSTGRES_URL) environment variable is required to connect to PostgreSQL.'

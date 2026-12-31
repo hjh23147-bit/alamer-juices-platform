@@ -1,4 +1,5 @@
-import { query, withTransaction } from '@/lib/db/pool';
+import { isDatabaseUnavailableError, query, withTransaction } from '@/lib/db/pool';
+import { getFallbackWhatsAppContacts } from '@/lib/catalog/fallback';
 import { type WorkingHoursConfig } from '@/lib/utils/arabic';
 import { recordAuditLog } from './audit.service';
 
@@ -169,47 +170,54 @@ export const DEFAULT_SETTINGS: StoreSettingsBundle = {
 };
 
 export async function getStoreSettings(): Promise<StoreSettingsBundle> {
-  const res = await query<{ key: string; value: unknown }>(
-    `SELECT key, value FROM store_settings`
-  );
-  const map = new Map<string, unknown>();
-  for (const row of res.rows) {
-    map.set(row.key, row.value);
-  }
+  try {
+    const res = await query<{ key: string; value: unknown }>(
+      `SELECT key, value FROM store_settings`
+    );
+    const map = new Map<string, unknown>();
+    for (const row of res.rows) {
+      map.set(row.key, row.value);
+    }
 
-  return {
-    store_identity: {
-      ...DEFAULT_SETTINGS.store_identity,
-      ...((map.get('store_identity') as Partial<StoreIdentitySettings>) ?? {}),
-    },
-    currency_config: {
-      ...DEFAULT_SETTINGS.currency_config,
-      ...((map.get('currency_config') as Partial<CurrencySettings>) ?? {}),
-    },
-    location_and_contact: {
-      ...DEFAULT_SETTINGS.location_and_contact,
-      ...((map.get('location_and_contact') as Partial<LocationContactSettings>) ?? {}),
-    },
-    working_hours: {
-      ...DEFAULT_SETTINGS.working_hours,
-      ...((map.get('working_hours') as Partial<WorkingHoursConfig>) ?? {}),
-    },
-    order_and_delivery: {
-      ...DEFAULT_SETTINGS.order_and_delivery,
-      ...((map.get('order_and_delivery') as Partial<OrderDeliverySettings>) ?? {}),
-    },
-    payment_methods: Array.isArray(map.get('payment_methods'))
-      ? (map.get('payment_methods') as PaymentMethodSetting[])
-      : DEFAULT_SETTINGS.payment_methods,
-    content_pages: {
-      ...DEFAULT_SETTINGS.content_pages,
-      ...((map.get('content_pages') as Partial<ContentPagesSettings>) ?? {}),
-    },
-    developer_profile: {
-      ...DEFAULT_SETTINGS.developer_profile,
-      ...((map.get('developer_profile') as Partial<DeveloperProfileSettings>) ?? {}),
-    },
-  };
+    return {
+      store_identity: {
+        ...DEFAULT_SETTINGS.store_identity,
+        ...((map.get('store_identity') as Partial<StoreIdentitySettings>) ?? {}),
+      },
+      currency_config: {
+        ...DEFAULT_SETTINGS.currency_config,
+        ...((map.get('currency_config') as Partial<CurrencySettings>) ?? {}),
+      },
+      location_and_contact: {
+        ...DEFAULT_SETTINGS.location_and_contact,
+        ...((map.get('location_and_contact') as Partial<LocationContactSettings>) ?? {}),
+      },
+      working_hours: {
+        ...DEFAULT_SETTINGS.working_hours,
+        ...((map.get('working_hours') as Partial<WorkingHoursConfig>) ?? {}),
+      },
+      order_and_delivery: {
+        ...DEFAULT_SETTINGS.order_and_delivery,
+        ...((map.get('order_and_delivery') as Partial<OrderDeliverySettings>) ?? {}),
+      },
+      payment_methods: Array.isArray(map.get('payment_methods'))
+        ? (map.get('payment_methods') as PaymentMethodSetting[])
+        : DEFAULT_SETTINGS.payment_methods,
+      content_pages: {
+        ...DEFAULT_SETTINGS.content_pages,
+        ...((map.get('content_pages') as Partial<ContentPagesSettings>) ?? {}),
+      },
+      developer_profile: {
+        ...DEFAULT_SETTINGS.developer_profile,
+        ...((map.get('developer_profile') as Partial<DeveloperProfileSettings>) ?? {}),
+      },
+    };
+  } catch (err) {
+    if (isDatabaseUnavailableError(err)) {
+      return DEFAULT_SETTINGS;
+    }
+    throw err;
+  }
 }
 
 const ALLOWED_SETTING_KEYS = new Set<keyof StoreSettingsBundle>([
@@ -273,11 +281,18 @@ export interface WhatsAppContact {
 }
 
 export async function listWhatsAppContacts(activeOnly = false): Promise<WhatsAppContact[]> {
-  const sql = activeOnly
-    ? `SELECT * FROM whatsapp_contacts WHERE is_active = TRUE ORDER BY is_default DESC, sort_order ASC, created_at ASC`
-    : `SELECT * FROM whatsapp_contacts ORDER BY is_default DESC, sort_order ASC, created_at ASC`;
-  const res = await query<WhatsAppContact>(sql);
-  return res.rows;
+  try {
+    const sql = activeOnly
+      ? `SELECT * FROM whatsapp_contacts WHERE is_active = TRUE ORDER BY is_default DESC, sort_order ASC, created_at ASC`
+      : `SELECT * FROM whatsapp_contacts ORDER BY is_default DESC, sort_order ASC, created_at ASC`;
+    const res = await query<WhatsAppContact>(sql);
+    return res.rows;
+  } catch (err) {
+    if (activeOnly && isDatabaseUnavailableError(err)) {
+      return getFallbackWhatsAppContacts();
+    }
+    throw err;
+  }
 }
 
 export async function createWhatsAppContact(

@@ -1,4 +1,5 @@
-import { query } from '@/lib/db/pool';
+import { isDatabaseUnavailableError, query } from '@/lib/db/pool';
+import { getFallbackDeliveryZones } from '@/lib/catalog/fallback';
 import { recordAuditLog } from './audit.service';
 
 export interface DeliveryZone {
@@ -28,16 +29,30 @@ function mapZone(row: Record<string, unknown>): DeliveryZone {
 }
 
 export async function listDeliveryZones(activeOnly = false): Promise<DeliveryZone[]> {
-  const sql = activeOnly
-    ? `SELECT * FROM delivery_zones WHERE is_active = TRUE ORDER BY sort_order ASC, name ASC`
-    : `SELECT * FROM delivery_zones ORDER BY sort_order ASC, name ASC`;
-  const res = await query(sql);
-  return res.rows.map(mapZone);
+  try {
+    const sql = activeOnly
+      ? `SELECT * FROM delivery_zones WHERE is_active = TRUE ORDER BY sort_order ASC, name ASC`
+      : `SELECT * FROM delivery_zones ORDER BY sort_order ASC, name ASC`;
+    const res = await query(sql);
+    return res.rows.map(mapZone);
+  } catch (err) {
+    if (activeOnly && isDatabaseUnavailableError(err)) {
+      return getFallbackDeliveryZones();
+    }
+    throw err;
+  }
 }
 
 export async function getDeliveryZoneById(id: string): Promise<DeliveryZone | null> {
-  const res = await query(`SELECT * FROM delivery_zones WHERE id = $1`, [id]);
-  return res.rows[0] ? mapZone(res.rows[0]) : null;
+  try {
+    const res = await query(`SELECT * FROM delivery_zones WHERE id = $1`, [id]);
+    return res.rows[0] ? mapZone(res.rows[0]) : null;
+  } catch (err) {
+    if (isDatabaseUnavailableError(err)) {
+      return getFallbackDeliveryZones().find((z) => z.id === id) ?? null;
+    }
+    throw err;
+  }
 }
 
 export async function createDeliveryZone(
